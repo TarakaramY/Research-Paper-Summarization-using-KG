@@ -1,1 +1,1 @@
-# Research-Paper-Summarization-using-KG
+# Knowledge Graph based Research Paper Summarization using PubMed Data
