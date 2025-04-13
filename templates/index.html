@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AI Research Paper Summarizer</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <h2>AI-Powered Research Paper Summarizer</h2>
+        <form id="upload-form">
+            <input type="file" name="pdf" accept="application/pdf" required>
+            <button type="submit">Generate Summary</button>
+        </form>
+        <div id="loader">⏳ Summarizing... Please wait.</div>
+        <h3>Summary:</h3>
+        <pre id="summary-output"></pre>
+    </div>
+
+    <script>
+        const form = document.getElementById('upload-form');
+        const output = document.getElementById('summary-output');
+        const loader = document.getElementById('loader');
+
+        form.onsubmit = async (e) => {
+            e.preventDefault();
+            output.textContent = "";
+            loader.style.display = "block";
+
+            const formData = new FormData(form);
+            const res = await fetch('/upload', {
+                method: 'POST',
+                body: formData
+            });
+
+            const data = await res.json();
+            loader.style.display = "none";
+            output.textContent = data.summary || data.error;
+        };
+    </script>
+</body>
+</html>
