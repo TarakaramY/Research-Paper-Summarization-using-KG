@@ -3,7 +3,7 @@ import os
 import json
 import time
 from utils.pdf_to_json import parse_pdf_to_json
-from summarizer import generate_summary  # You can plug your model here
+from summarizer import generate_summary  # plug model here
 
 app = Flask(__name__)
 UPLOAD_FOLDER = 'uploads'
@@ -20,16 +20,16 @@ def upload_pdf():
         path = os.path.join(UPLOAD_FOLDER, file.filename)
         file.save(path)
 
-        # Parse the PDF to JSON
+        # Parsing PDF to JSON
         json_data = parse_pdf_to_json(path)
 
-        # Save JSON file
+        # Saving JSON file
         json_name = os.path.splitext(file.filename)[0] + f"_{int(time.time())}.json"
         json_path = os.path.join(UPLOAD_FOLDER, json_name)
         with open(json_path, 'w') as f:
             json.dump(json_data, f, indent=4)
 
-        # Generate the summary
+        # Generating the summary
         summary = generate_summary(json_data)
         return jsonify({'summary': summary, 'json_file': json_name})
     return jsonify({'error': 'Invalid file type'}), 400
