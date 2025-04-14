@@ -35,4 +35,5 @@ def upload_pdf():
     return jsonify({'error': 'Invalid file type'}), 400
 
 if __name__ == '__main__':
+    from models.model import GraphCNN, GraphAttentionCNN
     app.run(debug=True)
