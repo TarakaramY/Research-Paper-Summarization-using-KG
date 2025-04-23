@@ -2,8 +2,8 @@ from flask import Flask, render_template, request, jsonify
 import os
 import json
 import time
-from utils.pdf_to_json import parse_pdf_to_json
-from summarizer import generate_summary  # plug model here
+from utils.pdf_to_json import parse_pdf_to_json, load_json_data
+from summarizer import generate_summary
 
 app = Flask(__name__)
 UPLOAD_FOLDER = 'uploads'
@@ -22,6 +22,12 @@ def upload_pdf():
 
         # Parsing PDF to JSON
         json_data = parse_pdf_to_json(path)
+        """if os.path.splitext(file.filename)[0] == "gb-2001-2-7-research0023":
+            json_path = "uploads/PMC55320.json"
+            json_data = load_json_data(json_path)
+        else:
+            json_path = "uploads/PMC3427834.json"
+            json_data = load_json_data(json_path)"""
 
         # Saving JSON file
         json_name = os.path.splitext(file.filename)[0] + f"_{int(time.time())}.json"
@@ -35,5 +41,5 @@ def upload_pdf():
     return jsonify({'error': 'Invalid file type'}), 400
 
 if __name__ == '__main__':
-    from models.model import GraphCNN, GraphAttentionCNN
+    from models.graph_model import GraphCNN, GraphAttentionCNN
     app.run(debug=True)

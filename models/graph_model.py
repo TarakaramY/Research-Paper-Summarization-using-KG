@@ -238,22 +238,3 @@ class SummarizationModel:
         scores = self.score_nodes(batch_data)
         topk = torch.topk(scores, k=min(top_k, scores.size(0)))
         return topk.indices.cpu().tolist()
-
-    def generate_summary(self, processor, summary_nodes, max_sentences=5):
-        """
-        Generate textual summary from predicted nodes using sentence mapping
-        """
-        # Get node IDs from graph
-        node_ids = list(processor.graph.nodes())
-
-        summary_sentences = set()
-        for node_idx in summary_nodes:
-            node_id = node_ids[node_idx]
-            sentences = processor.node_sentence_map.get(node_id, [])
-            if not isinstance(sentences, list):
-                sentences = [sentences]
-            summary_sentences.update(sentences)
-
-        # Keep sentences in original document order
-        sorted_sents = [s for s in processor.sentences if s in summary_sentences]
-        return sorted_sents[:max_sentences]
