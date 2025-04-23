@@ -1,7 +1,4 @@
 import re
-import numpy as np
-import pandas as pd
-import networkx as nx
 import spacy
 from functools import partial
 import json
@@ -23,20 +20,7 @@ from torch_geometric.data import Data, Batch
 
 from collections import defaultdict
 
-
-import logging
-
-# Configure logging
-log_filename = "/Users/tarakaram/Documents/CS6120-Spring/pubmed-dataset/output/pubmed_processing.log"
-logging.basicConfig(
-    filename=log_filename,
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    filemode="w"
-)
-logger = logging.getLogger(__name__)
-
-nlp = spacy.load("en_core_sci_md")  # Scientific/biomedical model
+nlp = spacy.load("en_core_sci_md")
 tokenizer = AutoTokenizer.from_pretrained('allenai/scibert_scivocab_uncased')
 model = AutoModel.from_pretrained('allenai/scibert_scivocab_uncased')
 sentence_model = SentenceTransformer('pritamdeka/S-PubMedBert-MS-MARCO')
@@ -50,12 +34,6 @@ class PubMedProcessor:
         self.relations = []
         self.graph = nx.DiGraph()
         self.node_sentence_map = defaultdict(list)
-
-    def load_json_data(self, json_file_name):
-        with open(json_file_name, 'r', encoding='utf-8') as f:
-            article_json = json.load(f)
-
-        return article_json
 
     def parse_article(self, json_article):
         """Parse the article into sections"""
@@ -369,7 +347,7 @@ class PubMedDatasetBuilder:
             processor = PubMedProcessor()
 
             # Load and parse the article
-            json_article = processor.load_json_data(file_path)
+            json_article = load_json_data(file_path)
             sections = processor.parse_article(json_article)
 
             # Extract abstract
@@ -413,8 +391,7 @@ class PubMedDatasetBuilder:
         print(f"Found {len(all_files)} JSON files")
 
         # Limit to batch_size for demonstration
-        # files_to_process = all_files[:min(len(all_files), self.batch_size * self.n_workers)]
-        files_to_process = all_files[:10]
+        files_to_process = all_files[:min(len(all_files), self.batch_size * self.n_workers)]
         print(f"Processing {len(files_to_process)} files")
 
         graph_data_list = []
@@ -532,7 +509,46 @@ class PubMedDatasetBuilder:
             'test': test_data
         }
 
-        with open(os.path.join(self.output_dir, 'pubmed_dataset5.pkl'), 'wb') as f:
+        with open(os.path.join(self.output_dir, 'graph_dataset.pkl'), 'wb') as f:
             pickle.dump(dataset, f)
 
         return dataset
+
+
+def convert_to_data(graph_data):
+    features = graph_data['node_features']
+    labels = graph_data['node_labels']
+    adj_matrix = graph_data['adj_matrix']
+
+    edge_index = []
+    edge_attr = []
+
+    for i in range(adj_matrix.shape[0]):
+        for j in range(adj_matrix.shape[1]):
+            if adj_matrix[i, j] > 0:
+                edge_index.append([i, j])
+                edge_attr.append([adj_matrix[i, j]])
+
+    if len(edge_index) == 0:
+        return None
+
+    data = Data(
+        x=torch.FloatTensor(features),
+        edge_index=torch.LongTensor(edge_index).t(),
+        edge_attr=torch.FloatTensor(edge_attr),
+        y=torch.FloatTensor(labels).unsqueeze(1)
+    )
+    return data
+
+def load_json_data(json_file_name):
+    with open(json_file_name, 'r', encoding='utf-8') as f:
+        article_json = json.load(f)
+
+    return article_json
+
+def main():
+    input_dir = "/output/train_article_json_files"
+    output_dir = "datasets"
+    builder = PubMedDatasetBuilder(input_dir, output_dir, n_workers=16)
+
+    builder.build_dataset(use_parallel=True)

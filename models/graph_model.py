@@ -2,8 +2,12 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch_geometric
-from torch_geometric.nn import GCNConv, GraphConv, GATConv, global_mean_pool,GATv2Conv
+from torch_geometric.nn import GCNConv, global_mean_pool,GATv2Conv
+from torch_geometric.data import Batch
 
+from utils.pubmedprocesser import PubMedProcessor, convert_to_data
+import os
+import pickle
 
 class GraphCNN(nn.Module):
     def __init__(self, input_dim, hidden_dim=64, output_dim=1, num_layers=3, dropout=0.5):
@@ -238,3 +242,91 @@ class SummarizationModel:
         scores = self.score_nodes(batch_data)
         topk = torch.topk(scores, k=min(top_k, scores.size(0)))
         return topk.indices.cpu().tolist()
+
+def generate_summary(model_path,json_data):
+    processor = PubMedProcessor()
+    processor.parse_article(json_data)
+    processor.process_all_sections()
+    processor.extract_entities()
+    processor.extract_biomedical_terms()
+    processor.extract_relations()
+    processor.build_knowledge_graph()
+
+    graph_cnn_data = processor.prepare_graph_cnn_data()
+
+    model_core = torch.load(model_path, weights_only=False)
+    device = next(model_core.parameters()).device
+    graph_data = convert_to_data(graph_cnn_data).to(device)
+    model_core.eval()
+
+    with torch.no_grad():
+        output = model_core(graph_data.x, graph_data.edge_index, graph_data.edge_attr)
+        scores = output.squeeze()
+        topk = torch.topk(scores, k=10)
+        top_indices = topk.indices.cpu().tolist()
+
+    reverse_mapping = {v: k for k, v in graph_cnn_data['node_mapping'].items()}
+    node_ids = [reverse_mapping[idx] for idx in top_indices]
+
+    summary_sentences = []
+
+    for node_id in node_ids:
+        entity_text, label = node_id.rsplit("_", 1)
+        for ent in processor.entities:
+            if ent['text'] == entity_text and ent['label'] == label:
+                summary_sentences.append(ent['sentence'])
+                break
+
+    seen = set()
+    final_summary = []
+    for s in summary_sentences:
+        if s not in seen:
+            final_summary.append(s)
+            seen.add(s)
+
+    return final_summary
+
+def train_summarization_model(graph_cnn_data_train, graph_cnn_data_val, graph_cnn_data_test,model_type):
+    """
+    Train summarization model on batched data (multi-graph)
+    """
+    input_dim = graph_cnn_data_train[0].x.shape[1]
+    model = SummarizationModel(input_dim, model_type=model_type)
+
+    # Combine all training graphs into one batch
+    train_batch = Batch.from_data_list(graph_cnn_data_train)
+    val_batch = Batch.from_data_list(graph_cnn_data_val)
+    test_batch = Batch.from_data_list(graph_cnn_data_test)
+
+    # Train
+    history = model.train(train_batch, val_batch, epochs=100)
+    metrics = model.evaluate(test_batch)
+
+    print(f"\nTest metrics: {metrics}")
+    return model
+
+def load_dataset(output_dir):
+    dataset_path = os.path.join(output_dir, 'datasets/graph_dataset.pkl')
+    if not os.path.exists(dataset_path):
+        raise FileNotFoundError(f"No dataset found at {dataset_path}")
+
+    with open(dataset_path, 'rb') as f:
+        dataset = pickle.load(f)
+
+    return dataset
+
+def save_model(model, model_path):
+    torch.save(model.model, model_path)
+
+def main():
+    dataset = load_dataset("datasets")
+
+    gcn_model = train_summarization_model(dataset['train'][:7000],dataset['val'][:700],dataset['test'][:700],
+                                          model_type="gcn")
+
+    save_model(gcn_model, 'models/saved_models/model_full_gcn.pt')
+
+    gat_model = train_summarization_model(dataset['train'][:7000],dataset['val'][:700],dataset['test'][:700],
+                                          model_type="gat")
+
+    save_model(gat_model, 'models/saved_models/model_full_gat.pt')
