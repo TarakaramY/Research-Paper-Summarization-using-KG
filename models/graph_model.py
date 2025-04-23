@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import torch_geometric
 from torch_geometric.nn import GCNConv, global_mean_pool,GATv2Conv
 from torch_geometric.data import Batch
 
@@ -262,7 +261,7 @@ def generate_summary(model_path,json_data):
     with torch.no_grad():
         output = model_core(graph_data.x, graph_data.edge_index, graph_data.edge_attr)
         scores = output.squeeze()
-        topk = torch.topk(scores, k=10)
+        topk = torch.topk(scores, k=min(10, scores.size(0)))
         top_indices = topk.indices.cpu().tolist()
 
     reverse_mapping = {v: k for k, v in graph_cnn_data['node_mapping'].items()}

@@ -35,13 +35,13 @@ def save_json_objects(json_objects,output_dir):
 
 def main():
     json_objects_train = get_json_objects("train.txt")
-    save_json_objects(json_objects_train, "output/train_article_json_files")
+    save_json_objects(json_objects_train, "data/output/train_article_json_files")
 
     json_objects_val = get_json_objects("val.txt")
-    save_json_objects(json_objects_val, "output/val_article_json_files")
+    save_json_objects(json_objects_val, "data/output/val_article_json_files")
 
     json_objects_test = get_json_objects("test.txt")
-    save_json_objects(json_objects_test, "output/test_article_json_files")
+    save_json_objects(json_objects_test, "data/output/test_article_json_files")
 
 if __name__ == "__main__":
     main()

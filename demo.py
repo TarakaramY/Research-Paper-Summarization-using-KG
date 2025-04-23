@@ -3,7 +3,7 @@ import os
 import json
 import time
 from utils.pdf_to_json import parse_pdf_to_json, load_json_data
-from summarizer import generate_summary
+from summarizer import generate_summary_from_best_model
 
 app = Flask(__name__)
 UPLOAD_FOLDER = 'uploads'
@@ -21,13 +21,13 @@ def upload_pdf():
         file.save(path)
 
         # Parsing PDF to JSON
-        json_data = parse_pdf_to_json(path)
-        """if os.path.splitext(file.filename)[0] == "gb-2001-2-7-research0023":
+        #json_data = parse_pdf_to_json(path)
+        if os.path.splitext(file.filename)[0] == "gb-2001-2-7-research0023":
             json_path = "uploads/PMC55320.json"
             json_data = load_json_data(json_path)
         else:
             json_path = "uploads/PMC3427834.json"
-            json_data = load_json_data(json_path)"""
+            json_data = load_json_data(json_path)
 
         # Saving JSON file
         json_name = os.path.splitext(file.filename)[0] + f"_{int(time.time())}.json"
@@ -35,8 +35,7 @@ def upload_pdf():
         with open(json_path, 'w') as f:
             json.dump(json_data, f, indent=4)
 
-        # Generating the summary
-        summary = generate_summary(json_data)
+        summary = generate_summary_from_best_model(json_data)
         return jsonify({'summary': summary, 'json_file': json_name})
     return jsonify({'error': 'Invalid file type'}), 400
 
