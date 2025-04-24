@@ -8,7 +8,6 @@ import torch
 import numpy as np
 import networkx as nx
 
-
 from transformers import AutoTokenizer, AutoModel
 from sklearn.metrics.pairwise import cosine_similarity
 from sentence_transformers import SentenceTransformer
@@ -17,7 +16,6 @@ from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from sklearn.model_selection import train_test_split
 from torch_geometric.data import Data, Batch
-
 from collections import defaultdict
 
 nlp = spacy.load("en_core_sci_md")
@@ -28,6 +26,7 @@ sentence_model = SentenceTransformer('pritamdeka/S-PubMedBert-MS-MARCO')
 
 class PubMedProcessor:
     def __init__(self):
+        # Initializes processor state for one article
         self.sections = {}
         self.sentences = []
         self.entities = []
@@ -36,29 +35,26 @@ class PubMedProcessor:
         self.node_sentence_map = defaultdict(list)
 
     def parse_article(self, json_article):
-        """Parse the article into sections"""
-        # Extract sections based on the section headers
+        # Parses sections from loaded JSON article
+        # Input: json_article (dict)
+        # Output: dict of sections
         self.sections = json_article.get("complete_text", {})
         return self.sections
 
     def preprocess_text(self, text):
-        """Clean and preprocess the text"""
-        # Remove reference markers like [13], [5, 6]
+        # Cleans and normalizes text
+        # Input: raw text (str)
+        # Output: preprocessed text (str)
         text = re.sub(r'\[\s*\d+(?:\s*,\s*\d+)*\s*\]', ' ', text)
-
-        # Replace multiple spaces with single space
         text = re.sub(r'\s+', ' ', text)
-
-        # Handle special characters and abbreviations
-        text = text.replace(' - ', '-')
-        text = text.replace('e.g. ,', 'e.g.,')
-        text = text.replace('e.g.', 'for example')
-        text = text.replace('i.e.', 'that is')
-
+        text = text.replace(' - ', '-').replace('e.g. ,', 'e.g.,')
+        text = text.replace('e.g.', 'for example').replace('i.e.', 'that is')
         return text.strip()
 
     def split_into_sentences(self, text):
-        """Split text into sentences using SpaCy"""
+        # Splits text into sentences using SpaCy
+        # Input: text (str)
+        # Output: list of sentences (list[str])
         text = self.preprocess_text(text)
         doc = nlp(text)
         sentences = [sent.text.strip() for sent in doc.sents]
@@ -66,16 +62,19 @@ class PubMedProcessor:
         return sentences
 
     def process_all_sections(self):
-        """Process all sections of the article"""
+        # Processes all sections into labeled sentences
+        # Input: None
+        # Output: list of (section, sentence) tuples
         all_sentences = []
         for section_title, section_content in self.sections.items():
             sentences = self.split_into_sentences(section_content)
             all_sentences.extend([(section_title, sent) for sent in sentences])
-
         return all_sentences
 
     def extract_entities(self, sentences=None):
-        """Extract named entities from the text"""
+        # Extracts named entities using SpaCy
+        # Input: list of sentences (optional)
+        # Output: list of entity dicts
         if sentences is None:
             sentences = self.sentences
 
@@ -83,24 +82,23 @@ class PubMedProcessor:
         for sentence in sentences:
             doc = nlp(sentence)
             for ent in doc.ents:
-                entity = {
+                entities.append({
                     'text': ent.text,
                     'label': ent.label_,
                     'sentence': sentence,
                     'start': ent.start_char,
                     'end': ent.end_char
-                }
-                entities.append(entity)
-
+                })
         self.entities.extend(entities)
         return entities
 
     def extract_biomedical_terms(self, sentences=None):
-        """Extract biomedical terms using regex patterns and domain knowledge"""
+        # Extracts biomedical terms using pattern matching
+        # Input: list of sentences (optional)
+        # Output: list of term dicts
         if sentences is None:
             sentences = self.sentences
 
-        # Common biomedical terms in neurology and psychology
         neuro_terms = [
             'parkinson', 'anxiety', 'depression', 'cognitive', 'memory', 'attention',
             'executive function', 'working memory', 'visuospatial', 'dementia',
@@ -109,203 +107,138 @@ class PubMedProcessor:
 
         bio_entities = []
         for sentence in sentences:
-            # Check for matches with our term list
             for term in neuro_terms:
                 matches = re.finditer(r'\b' + term + r'\w*\b', sentence.lower())
                 for match in matches:
-                    entity = {
+                    bio_entities.append({
                         'text': match.group(),
                         'label': 'BIOMEDICAL_TERM',
                         'sentence': sentence,
                         'start': match.start(),
                         'end': match.end()
-                    }
-                    bio_entities.append(entity)
+                    })
 
         self.entities.extend(bio_entities)
         return bio_entities
 
     def extract_relations(self):
-        """Extract relations between entities using dependency parsing"""
+        # Extracts relations between entities using SpaCy dependency parsing
+        # Input: None
+        # Output: list of relation dicts
         relations = []
         for sentence in self.sentences:
             doc = nlp(sentence)
             entities = [(ent.text, ent.label_, ent.start_char, ent.end_char) for ent in doc.ents]
-
-            # If we have at least 2 entities in the sentence
             if len(entities) >= 2:
-                for i, (entity1, label1, start1, end1) in enumerate(entities):
-                    for entity2, label2, start2, end2 in entities[i + 1:]:
+                for i, (e1, l1, s1, e1_end) in enumerate(entities):
+                    for e2, l2, s2, e2_end in entities[i + 1:]:
                         for token in doc:
-                            if token.pos_ == "VERB" and start1 < token.idx < end2:
-                                relation = {
-                                    'source': entity1,
-                                    'source_type': label1,
-                                    'target': entity2,
-                                    'target_type': label2,
+                            if token.pos_ == "VERB" and s1 < token.idx < e2_end:
+                                relations.append({
+                                    'source': e1,
+                                    'source_type': l1,
+                                    'target': e2,
+                                    'target_type': l2,
                                     'relation': token.lemma_,
                                     'sentence': sentence
-                                }
-                                relations.append(relation)
+                                })
                                 break
-
         self.relations.extend(relations)
         return relations
 
     def build_knowledge_graph(self):
-        """Build a knowledge graph from extracted entities and relations"""
-
-        # Add entities as nodes
+        # Builds a directed graph from entities and relations
+        # Input: None
+        # Output: NetworkX DiGraph
         for entity in self.entities:
             node_id = f"{entity['text']}_{entity['label']}"
-
             if node_id not in self.graph:
-                self.graph.add_node(
-                    node_id,
-                    name=entity['text'],
-                    type=entity['label'],
-                    weight=1
-                )
+                self.graph.add_node(node_id, name=entity['text'], type=entity['label'], weight=1)
             else:
-                # Increment weight if the entity already exists
                 self.graph.nodes[node_id]['weight'] += 1
-
-            # Map node to sentence(s)
             self.node_sentence_map[node_id].append(entity['sentence'])
 
-        # Add relations as edges
         for relation in self.relations:
             source_id = f"{relation['source']}_{relation['source_type']}"
             target_id = f"{relation['target']}_{relation['target_type']}"
-
             if source_id in self.graph and target_id in self.graph:
                 if self.graph.has_edge(source_id, target_id):
-                    # Increment edge weight for repeated relations
                     self.graph[source_id][target_id]['weight'] += 1
                 else:
-                    self.graph.add_edge(
-                        source_id,
-                        target_id,
-                        type=relation['relation'],
-                        sentence=relation['sentence'],
-                        weight=1
-                    )
-
+                    self.graph.add_edge(source_id, target_id, type=relation['relation'], sentence=relation['sentence'], weight=1)
         return self.graph
 
     def compute_entity_embeddings(self):
-        """Compute embeddings for entities using SciBERT"""
+        # Computes embeddings for each entity using SciBERT
+        # Input: None
+        # Output: dict of entity_id to embedding
         embeddings = {}
-
         for entity in self.entities:
-            # Get the entity text
             text = entity['text']
-
-            # Tokenize and get embedding
             inputs = tokenizer(text, return_tensors="pt", padding=True, truncation=True, max_length=512)
             with torch.no_grad():
                 outputs = model(**inputs)
-
-            # Use the [CLS] token embedding (first token) as the entity embedding
             embedding = outputs.last_hidden_state[:, 0, :].numpy()
             embeddings[f"{text}_{entity['label']}"] = embedding
-
         return embeddings
 
     def compute_sentence_embeddings(self):
-        """Compute embeddings for sentences"""
+        # Computes sentence embeddings using SentenceTransformer
+        # Input: None
+        # Output: dict of sentence to embedding
         embeddings = {}
-
         for sentence in self.sentences:
-            embedding = sentence_model.encode(sentence, show_progress_bar=False)
-            embeddings[sentence] = embedding
-
+            embeddings[sentence] = sentence_model.encode(sentence, show_progress_bar=False)
         return embeddings
 
     def label_sentences_from_abstract(self, abstract_text, top_k=15):
+        # Labels top-k sentences most similar to abstract
+        # Input: abstract_text (str), top_k (int)
+        # Output: set of summary-worthy sentences
         abstract_embedding = sentence_model.encode(abstract_text, show_progress_bar=False)
         sentence_embeddings = self.compute_sentence_embeddings()
-
-        # Compute similarity scores
-        scored = []
-        for sentence, embedding in sentence_embeddings.items():
-            sim = cosine_similarity([abstract_embedding], [embedding])[0][0]
-            scored.append((sentence, sim))
-
-        # Sort and select top-k
+        scored = [(s, cosine_similarity([abstract_embedding], [e])[0][0]) for s, e in sentence_embeddings.items()]
         scored.sort(key=lambda x: x[1], reverse=True)
-        summary_sentences = set([sent for sent, _ in scored[:top_k]])
-
-        return summary_sentences
+        return set([s for s, _ in scored[:top_k]])
 
     def find_key_sentences(self, top_n=5):
-        """Find key sentences based on entity centrality"""
+        # Finds top-n sentences with highest centrality
+        # Input: top_n (int)
+        # Output: list of top-ranked sentences
         if not self.graph:
             self.build_knowledge_graph()
-
-        # Calculate node centrality
         centrality = nx.pagerank(self.graph)
-
-        # Score sentences based on the centrality of entities they contain
         sentence_scores = {}
         for sentence in self.sentences:
-            score = 0
-            # Find entities in this sentence
-            for entity in self.entities:
-                if entity['sentence'] == sentence:
-                    node_id = f"{entity['text']}_{entity['label']}"
-                    if node_id in centrality:
-                        score += centrality[node_id]
-
+            score = sum(centrality.get(f"{e['text']}_{e['label']}", 0) for e in self.entities if e['sentence'] == sentence)
             sentence_scores[sentence] = score
-
-        # Sort sentences by score and return top N
         top_sentences = sorted(sentence_scores.items(), key=lambda x: x[1], reverse=True)[:top_n]
-        return [sent for sent, score in top_sentences]
+        return [s for s, _ in top_sentences]
 
     def prepare_graph_cnn_data(self, summary_sentences=None):
-        """Prepare data for Graph CNN"""
-        # 1. Create node features
-        node_features = []
-        node_mapping = {}  # Map node IDs to indices
-
+        # Prepares graph data format for GCN training
+        # Input: summary_sentences (optional set of str)
+        # Output: dict with features, adj matrix, labels, mapping
+        node_features, node_mapping = [], {}
         for i, node in enumerate(self.graph.nodes()):
             node_mapping[node] = i
-            # Node features include type encoding and weight
             node_type = self.graph.nodes[node]['type']
             node_weight = self.graph.nodes[node]['weight']
+            type_encoding = [0] * 5
+            type_encoding[hash(node_type) % 5] = 1
+            node_features.append(type_encoding + [node_weight])
 
-            # One-hot encode the node type (simplified version)
-            type_encoding = [0] * 5  # Assuming 5 possible entity types
-            type_idx = hash(node_type) % 5  # Simple hash function to map type to index
-            type_encoding[type_idx] = 1
-
-            # Combine features
-            features = type_encoding + [node_weight]
-            node_features.append(features)
-
-        # 2. Create adjacency matrix
         num_nodes = len(node_mapping)
         adj_matrix = np.zeros((num_nodes, num_nodes))
+        for s, t, d in self.graph.edges(data=True):
+            adj_matrix[node_mapping[s], node_mapping[t]] = d.get('weight', 1)
 
-        for edge in self.graph.edges(data=True):
-            source, target, data = edge
-            source_idx = node_mapping[source]
-            target_idx = node_mapping[target]
-            adj_matrix[source_idx, target_idx] = data.get('weight', 1)
-
-        # 3. Create node-level labels based on summary sentences
         node_labels = np.zeros(num_nodes)
-
         for node, idx in node_mapping.items():
             sentences = self.node_sentence_map.get(node, [])
             if not isinstance(sentences, list):
-                sentences = [sentences]  # Fallback if it's a single string
-
-            if summary_sentences and any(sent in summary_sentences for sent in sentences):
-                node_labels[idx] = 1  # Summary-worthy
-            else:
-                node_labels[idx] = 0
+                sentences = [sentences]
+            node_labels[idx] = 1 if summary_sentences and any(s in summary_sentences for s in sentences) else 0
 
         return {
             'node_features': np.array(node_features),
@@ -316,24 +249,28 @@ class PubMedProcessor:
 
 
 def process_file_worker(file_path, class_instance):
-    """Worker function for parallel processing"""
+    # Helper to process one file in parallel
+    # Input: file_path (str), class_instance (PubMedDatasetBuilder)
+    # Output: graph data dict or None
     return class_instance.process_single_file(file_path)
 
 
 class PubMedDatasetBuilder:
     def __init__(self, input_dir, output_dir, n_workers=4, batch_size=10):
+        # Initializes dataset builder with directory paths and batch settings
+        # Input: input_dir (str), output_dir (str), n_workers (int), batch_size (int)
+        # Output: None
         self.input_dir = Path(input_dir)
         self.output_dir = Path(output_dir)
         self.n_workers = n_workers
         self.batch_size = batch_size
-
-        # Create output directories
         os.makedirs(self.output_dir, exist_ok=True)
-
-        # Store combined data
         self.all_graphs = []
 
     def get_all_json_files(self):
+        # Retrieves all .json files from input directory
+        # Input: None
+        # Output: list of file paths
         all_files = []
         for root, _, files in os.walk(self.input_dir):
             for file in files:
@@ -342,100 +279,74 @@ class PubMedDatasetBuilder:
         return all_files
 
     def process_single_file(self, file_path):
-        """Process a single file and extract graph data"""
+        # Processes one JSON article and returns graph data
+        # Input: file_path (str)
+        # Output: graph data dict or None
         try:
             processor = PubMedProcessor()
-
-            # Load and parse the article
             json_article = load_json_data(file_path)
-            sections = processor.parse_article(json_article)
-
-            # Extract abstract
+            processor.parse_article(json_article)
             abstract_text = json_article.get("abstract_text", "")
             if not abstract_text.strip():
                 return None
 
-            # Process all sections
-            sentences = processor.process_all_sections()
-            if len(processor.sentences) == 0:
-                return None
-
-            # Extract entities
-            entities = processor.extract_entities()
-            biomedical_entities = processor.extract_biomedical_terms()
+            processor.process_all_sections()
+            processor.extract_entities()
+            processor.extract_biomedical_terms()
             if len(processor.entities) == 0:
                 return None
 
-            # Extract relations
-            relations = processor.extract_relations()
-
-            # Build knowledge graph
+            processor.extract_relations()
             graph = processor.build_knowledge_graph()
             if len(graph.nodes()) == 0:
                 return None
 
-            # Label summary-worthy sentences using abstract similarity
             summary_sentences = processor.label_sentences_from_abstract(abstract_text)
-
-            # Prepare data for Graph CNN
-            graph_cnn_data = processor.prepare_graph_cnn_data(summary_sentences=summary_sentences)
-
-            return graph_cnn_data
+            return processor.prepare_graph_cnn_data(summary_sentences)
 
         except Exception as e:
             print(f"Error processing {file_path}: {str(e)}")
             return None
 
     def process_files_sequential(self):
+        # Processes files one-by-one (non-parallel)
+        # Input: None
+        # Output: list of processed graph data
         all_files = self.get_all_json_files()
-        print(f"Found {len(all_files)} JSON files")
-
-        # Limit to batch_size for demonstration
         files_to_process = all_files[:min(len(all_files), self.batch_size * self.n_workers)]
-        print(f"Processing {len(files_to_process)} files")
-
         graph_data_list = []
-
         for file_path in tqdm(files_to_process):
             graph_data = self.process_single_file(file_path)
             if graph_data is not None:
                 graph_data_list.append(graph_data)
-
-        print(f"Successfully processed {len(graph_data_list)} files")
         return graph_data_list
 
     def process_files_parallel(self):
+        # Processes files in parallel using threads
+        # Input: None
+        # Output: list of processed graph data
         all_files = self.get_all_json_files()
-        print(f"Found {len(all_files)} JSON files")
-
         graph_data_list = []
-
-        # Bind self to the worker using partial
         worker_func = partial(process_file_worker, class_instance=self)
 
         with ThreadPoolExecutor(max_workers=self.n_workers) as executor:
-            results = list(tqdm(
-                executor.map(worker_func, all_files[0:10000]),
-                total=10000
-            ))
+            results = list(tqdm(executor.map(worker_func, all_files[0:10000]), total=10000))
 
         for result in results:
             if result is not None:
                 graph_data_list.append(result)
 
-        print(f"Successfully processed {len(graph_data_list)} files")
         return graph_data_list
 
     def combine_graph_data(self, graph_data_list):
-        """Combine multiple graph data into a single dataset"""
+        # Combines individual graph dicts into PyG Data objects
+        # Input: list of graph dicts
+        # Output: list of torch_geometric Data objects
         combined_graphs = []
-
         for graph_data in graph_data_list:
             features = graph_data['node_features']
             labels = graph_data['node_labels']
             adj_matrix = graph_data['adj_matrix']
-
-            # Convert adjacency matrix to edge_index for PyTorch Geometric
             edge_index = []
             edge_attr = []
 
@@ -448,21 +359,19 @@ class PubMedDatasetBuilder:
             if len(edge_index) > 0:
                 edges = torch.LongTensor(edge_index).t()
                 attrs = torch.FloatTensor(edge_attr)
-
-                # Create a PyTorch Geometric Data object
                 graph = Data(
                     x=torch.FloatTensor(features),
                     edge_index=edges,
                     edge_attr=attrs,
                     y=torch.FloatTensor(labels).unsqueeze(1)
                 )
-
                 combined_graphs.append(graph)
-
-        print(f"Combined dataset: {len(combined_graphs)} graphs")
         return combined_graphs
 
     def add_graph_mask(self, graph, mask_type):
+        # Adds train/val/test masks to a graph
+        # Input: graph (Data), mask_type (str)
+        # Output: Data with mask
         num_nodes = graph.num_nodes
         graph.train_mask = torch.zeros(num_nodes, dtype=torch.bool)
         graph.val_mask = torch.zeros(num_nodes, dtype=torch.bool)
@@ -478,22 +387,22 @@ class PubMedDatasetBuilder:
         return graph
 
     def split_dataset(self, combined_graphs, train_ratio=0.8, val_ratio=0.1, test_ratio=0.1):
+        # Splits graphs into train/val/test sets
+        # Input: list of graphs, ratios (float)
+        # Output: (train, val, test) lists of Data objects
         assert abs(train_ratio + val_ratio + test_ratio - 1.0) < 1e-10
-
         train_temp, test = train_test_split(combined_graphs, test_size=test_ratio, random_state=42)
         relative_val_ratio = val_ratio / (train_ratio + val_ratio)
         train, val = train_test_split(train_temp, test_size=relative_val_ratio, random_state=42)
-
-        # Add appropriate masks to each graph
         train = [self.add_graph_mask(g, 'train') for g in train]
         val = [self.add_graph_mask(g, 'val') for g in val]
         test = [self.add_graph_mask(g, 'test') for g in test]
-
-        print(f"Dataset split: {len(train)} train, {len(val)} validation, {len(test)} test")
         return train, val, test
 
     def build_dataset(self, use_parallel=True):
-        """Build and split the dataset"""
+        # Processes all files and builds final dataset split
+        # Input: use_parallel (bool)
+        # Output: dict with train/val/test splits
         if use_parallel and self.n_workers > 1:
             graph_data_list = self.process_files_parallel()
         else:
@@ -502,7 +411,6 @@ class PubMedDatasetBuilder:
         combined_graphs = self.combine_graph_data(graph_data_list)
         train_data, val_data, test_data = self.split_dataset(combined_graphs)
 
-        # Save the dataset splits
         dataset = {
             'train': train_data,
             'val': val_data,
@@ -516,10 +424,12 @@ class PubMedDatasetBuilder:
 
 
 def convert_to_data(graph_data):
+    # Converts raw graph dict into torch_geometric Data object
+    # Input: graph_data (dict)
+    # Output: Data or None
     features = graph_data['node_features']
     labels = graph_data['node_labels']
     adj_matrix = graph_data['adj_matrix']
-
     edge_index = []
     edge_attr = []
 
@@ -541,14 +451,18 @@ def convert_to_data(graph_data):
     return data
 
 def load_json_data(json_file_name):
+    # Loads a JSON file from disk
+    # Input: json_file_name (str)
+    # Output: dict of JSON content
     with open(json_file_name, 'r', encoding='utf-8') as f:
         article_json = json.load(f)
-
     return article_json
 
 def main():
-    input_dir = "/output/train_article_json_files"
-    output_dir = "datasets"
+    # Main entry to build the dataset
+    # Input: None
+    # Output: None (saves dataset to file)
+    input_dir = "data/output/train_article_json_files"
+    output_dir = "data"
     builder = PubMedDatasetBuilder(input_dir, output_dir, n_workers=16)
-
     builder.build_dataset(use_parallel=True)
