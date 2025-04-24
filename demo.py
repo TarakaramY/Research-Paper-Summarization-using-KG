@@ -2,7 +2,7 @@ from flask import Flask, render_template, request, jsonify
 import os
 import json
 import time
-from utils.pdf_to_json import parse_pdf_to_json, load_json_data
+from utils.pdf_to_json import load_json_data
 from summarizer import generate_summary_from_best_model
 
 app = Flask(__name__)
@@ -17,17 +17,16 @@ def index():
     return render_template('index.html')
 
 @app.route('/upload', methods=['POST'])
-def upload_pdf():
-    # Handles PDF upload, converts to JSON, generates a summary, and returns result
-    # Input: PDF file via POST request
+def upload_json():
+    # Handles Json upload,generates a summary, and returns result
+    # Input: Json file via POST request
     # Output: JSON response with summary and filename, or error
-    file = request.files['pdf']
-    if file and file.filename.endswith('.pdf'):
+    file = request.files['json']
+    if file and file.filename.endswith('.json'):
         path = os.path.join(UPLOAD_FOLDER, file.filename)
         file.save(path)
 
-        # Parse PDF content into structured JSON
-        json_data = parse_pdf_to_json(path)
+        json_data = load_json_data(path)
 
         # Save the parsed JSON file
         json_name = os.path.splitext(file.filename)[0] + f"_{int(time.time())}.json"
